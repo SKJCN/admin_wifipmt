@@ -94,9 +94,10 @@
   //  CUSTOMERS_URL : the script of workflow 1 (customers / pack / Villages sheet)
   //  LEDGER_URL    : the script of workflow 2 (monthly ledger sheet, updated Code.gs)
   // ============================================================
-  const CUSTOMERS_URL = "https://script.google.com/macros/s/AKfycbwKrfD2sSRe16lzNsRz0Ry3oXiM_gGqGYjHROdwRyMIkJodO-2ZRB3Q4yAI_0SLGqO0/exec";   // Customer list URL
-  const LEDGER_URL    = "https://script.google.com/macros/s/AKfycbzwd2GtdYMhUWW8rTTojvfIVRbaPMkYgmgAYVFv7rOA1lD7zcSX3_ycV3bQPzhnC61p/exec";   // Monthly payment URL
+  const CUSTOMERS_URL = "https://script.google.com/macros/s/AKfycbwKrfD2sSRe16lzNsRz0Ry3oXiM_gGqGYjHROdwRyMIkJodO-2ZRB3Q4yAI_0SLGqO0/exec";   // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
+  const LEDGER_URL    = "https://script.google.com/macros/s/AKfycbwEtvpSJ-p8mBtX8-OSO4LdlMBNvo8BT5trRw85G2NFUTsJhp7_5npklwofkFRRNfs8/exec";
   const REFRESH_MS = 30000;
+  const CACHE_NAME = 'activate_cache_v1';
 
   const LIVE = !!(CUSTOMERS_URL && LEDGER_URL);
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -159,13 +160,23 @@
       return;
     }
     try{
-      if (!silent) status('', 'loading…');
+      if (!silent){
+        try{
+          const sv = JSON.parse(localStorage.getItem(CACHE_NAME) || 'null');
+          if (sv && sv.customers && sv.customers.length){
+            customers = sv.customers; packs = sv.packs || []; ledger = sv.ledger || [];
+            renderResults(); renderHist();
+            status('', 'showing saved data · updating…');
+          } else status('', 'loading…');
+        }catch(_){ status('', 'loading…'); }
+      }
       const [c, l] = await Promise.all([
         customers.length && silent ? null : fetch(CUSTOMERS_URL).then(r => r.json()),
         fetch(LEDGER_URL).then(r => r.json())
       ]);
       if (c){ customers = toObjs(c); packs = toObjs(c.packages); }
       ledger = l.rows || [];
+      try{ localStorage.setItem(CACHE_NAME, JSON.stringify({customers, packs, ledger})); }catch(_){}
       if (l.version !== '2'){
         status('error', 'ledger script is the OLD version: paste the new Code.gs and deploy a New version');
         $('saveBtn').disabled = true;
@@ -187,8 +198,8 @@
     const hits = customers.filter(c => [c.cust_id1,c.cust_id2,c.cust_name,c.cust_name_te,c.phone,c.area,c.area_te].some(v => norm(v).includes(q))).slice(0, 8);
     box.innerHTML = hits.length ? hits.map(c => {
       const p = packOf(c.pack_id);
-      return '<div class="res" data-id="'+esc(c.cust_id2)+'"><span><b>'+esc(c.cust_name||c.cust_name_te)+'</b>'
-        + (c.cust_name_te && c.cust_name ? ' · '+esc(c.cust_name_te) : '')
+      return '<div class="res" data-id="'+esc(c.cust_id2)+'"><span><b>'+esc(c.cust_name_te||c.cust_name)+'</b>'
+        + (c.cust_name_te && c.cust_name ? ' · '+esc(c.cust_name) : '')
         + '<br><small>'+esc(c.cust_id2)+' · '+esc(c.phone)+' · '+esc(c.area)+'</small></span>'
         + '<small>'+(p ? esc(packLabel(p)) : '')+'</small></div>';
     }).join('') : '<div class="empty">No customer found.</div>';
@@ -206,13 +217,14 @@
     $('pickCard').style.display = 'none';
     $('formCard').style.display = 'block';
     $('histCard').style.display = 'block';
-    $('cName').textContent = c.cust_name || c.cust_name_te;
+    $('cName').textContent = c.cust_name_te || c.cust_name;
     $('cMeta').textContent = [c.cust_id2, c.phone, c.area].filter(Boolean).join(' · ');
     $('pack').innerHTML = packs.map(p => '<option value="'+esc(p.pack_id)+'">'+esc(p.pack_id+' · '+packLabel(p)+' · '+monthsOf(p)+' mo · '+money(totalOf(p).total))+'</option>').join('');
     if (packOf(c.pack_id)) $('pack').value = packOf(c.pack_id).pack_id;
     $('act').value = toIso(new Date());
     $('paidNow').checked = false;
     $('msg').className = 'msg';
+    if (!c.cust_name_te) show('err', 'This customer has no Telugu name (cust_name_te) in the customers sheet. The English name will be saved.');
     syncExpiry(); renderHist();
   }
   function syncExpiry(){
