@@ -94,8 +94,8 @@
   //  CUSTOMERS_URL : the script of workflow 1 (customers / pack / Villages sheet)
   //  LEDGER_URL    : the script of workflow 2 (monthly ledger sheet, updated Code.gs)
   // ============================================================
-  const CUSTOMERS_URL = "https://script.google.com/macros/s/AKfycbwKrfD2sSRe16lzNsRz0Ry3oXiM_gGqGYjHROdwRyMIkJodO-2ZRB3Q4yAI_0SLGqO0/exec";   // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
-  const LEDGER_URL    = "https://script.google.com/macros/s/AKfycbzgm-Jjh_nnEFUk3EmWHpL_BdvNE5arNnUR1K1RUhtT5B5qiqHNDtRcHDX3-CXMvFx6/exec";
+  const CUSTOMERS_URL = "https://script.google.com/macros/s/AKfycbwKrfD2sSRe16lzNsRz0Ry3oXiM_gGqGYjHROdwRyMIkJodO-2ZRB3Q4yAI_0SLGqO0/exec";   // Customer list URL
+  const LEDGER_URL    = "https://script.google.com/macros/s/AKfycbzwd2GtdYMhUWW8rTTojvfIVRbaPMkYgmgAYVFv7rOA1lD7zcSX3_ycV3bQPzhnC61p/exec";   // Monthly payment URL
   const REFRESH_MS = 30000;
 
   const LIVE = !!(CUSTOMERS_URL && LEDGER_URL);
@@ -166,7 +166,13 @@
       ]);
       if (c){ customers = toObjs(c); packs = toObjs(c.packages); }
       ledger = l.rows || [];
-      status('live', 'connected · updated ' + new Date().toLocaleTimeString());
+      if (l.version !== '2'){
+        status('error', 'ledger script is the OLD version: paste the new Code.gs and deploy a New version');
+        $('saveBtn').disabled = true;
+      } else {
+        status('live', 'connected · updated ' + new Date().toLocaleTimeString());
+        $('saveBtn').disabled = false;
+      }
       renderResults(); renderHist();
     }catch(err){
       status('error', 'could not reach sheet'); console.error(err);
@@ -241,9 +247,7 @@
 
     const entry = {
       action: 'addEntry',
-      cust_id2: sel.cust_id2,
-      cust_name: sel.cust_name_te || sel.cust_name,   // your ledger already uses the Telugu names
-      pack_id: p.pack_id,
+      cust_name_te: sel.cust_name_te || sel.cust_name,   // ledger keeps only the Telugu name
       pack_name: packLabel(p) + ' · ' + monthsOf(p) + ' mo',
       pack_price: totalOf(p).total,
       activation: toSheet(act),
@@ -277,8 +281,8 @@
 
   // ---------- step 3: this customer's ledger rows ----------
   function ledgerOf(c){
-    const names = [c.cust_name, c.cust_name_te].map(norm).filter(Boolean);
-    return ledger.filter(r => (r.cust_id2 && norm(r.cust_id2) === norm(c.cust_id2)) || (!r.cust_id2 && names.includes(norm(r.cust_name))));
+    const names = [c.cust_name_te, c.cust_name].map(norm).filter(Boolean);
+    return ledger.filter(r => names.includes(norm(r.cust_name_te || r.cust_name)));
   }
   function expiryState(s){
     const d = parseSheet(s); if (!d) return '';
