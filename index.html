@@ -46,6 +46,10 @@
   .e-active{color:var(--green)} .e-soon{color:var(--amber);font-weight:600} .e-exp{color:var(--red);font-weight:600}
   .empty{color:var(--soft);font-size:13px;padding:6px 0}
   .tbl{overflow-x:auto}
+  .plans{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:2px}
+  .plan{display:flex;align-items:center;gap:10px;margin:0;padding:12px 14px;cursor:pointer;background:#fff;border:1.5px solid var(--line);border-radius:10px;font-size:16px;font-weight:600;color:var(--ink)}
+  .plan input{width:20px;height:20px;padding:0;margin:0;flex:none;accent-color:var(--teal)}
+  .plan:has(input:checked){border-color:var(--teal);background:#F0F7F5}
 </style>
 </head>
 <body>
@@ -72,7 +76,8 @@
       <button class="link" id="changeBtn" type="button">Change customer</button>
     </div>
     <div class="grid">
-      <div style="grid-column:1/-1"><label for="pack">Package</label><select id="pack"></select></div>
+      <div style="grid-column:1/-1" id="planWrap" hidden><label>Step 1 · Select plan type</label><div class="plans" id="plans" role="radiogroup" aria-label="Plan type"></div></div>
+      <div style="grid-column:1/-1" id="packWrap"><label for="pack" id="packLab">Package</label><select id="pack"></select></div>
       <div><label for="act">Activation date</label><input id="act" type="date"></div>
       <div><label for="exp">Expiry date (auto from package months, you can change it)</label><input id="exp" type="date"></div>
     </div>
@@ -94,8 +99,8 @@
   //  CUSTOMERS_URL : the script of workflow 1 (customers / pack / Villages sheet)
   //  LEDGER_URL    : the script of workflow 2 (monthly ledger sheet, updated Code.gs)
   // ============================================================
-  const CUSTOMERS_URL = "https://script.google.com/macros/s/AKfycbwKrfD2sSRe16lzNsRz0Ry3oXiM_gGqGYjHROdwRyMIkJodO-2ZRB3Q4yAI_0SLGqO0/exec";   // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
-  const LEDGER_URL    = "https://script.google.com/macros/s/AKfycbwEtvpSJ-p8mBtX8-OSO4LdlMBNvo8BT5trRw85G2NFUTsJhp7_5npklwofkFRRNfs8/exec";
+  const CUSTOMERS_URL = "https://script.google.com/macros/s/AKfycbz2SeAeVh6Y03aY3Xsa2KfQTr8Fuk0FFjHA9jz2iY2tOc9LJ1A7gEOX42PUCY3SbQiU/exec";   // e.g. "https://script.google.com/macros/s/AKfycb.../exec"
+  const LEDGER_URL    = "https://script.google.com/macros/s/AKfycbwpvsdsf6C1j6kUClUXNfK8CjCuNKpcK157N4oyFd4iADYAQGURILJvdQdcXj6osh3b/exec";
   const REFRESH_MS = 30000;
   const CACHE_NAME = 'activate_cache_v1';
 
@@ -134,7 +139,7 @@
     {pack_id:'P07', pack_speed:'100 Mbps', pack_type:'Fibre', pack_price_month:'999', months:'12', discount:'15%'}
   ];
 
-  let customers = [], packs = [], ledger = [], sel = null;
+  let customers = [], packs = [], groups = null, plan = -1, ledger = [], sel = null;
 
   const toObjs = t => (t && t.rows || []).map(r => { const o = {}; t.headers.forEach((h,i) => o[h.toLowerCase()] = r[i]); return o; });
   const packOf = id => packs.find(p => norm(p.pack_id) === norm(id));
@@ -154,7 +159,7 @@
   async function loadAll(silent){
     if (!LIVE){
       $('demo').style.display = 'block';
-      if (!customers.length){ customers = DEMO_CUST; packs = DEMO_PACK; }
+      if (!customers.length){ customers = DEMO_CUST; packs = DEMO_PACK; groups = [{label:'Wifi', ids:['p01','p05']}, {label:'Wifi + TV', ids:['p07']}]; }
       status('', 'demo data (not connected)');
       renderResults(); renderHist();
       return;
@@ -164,7 +169,7 @@
         try{
           const sv = JSON.parse(localStorage.getItem(CACHE_NAME) || 'null');
           if (sv && sv.customers && sv.customers.length){
-            customers = sv.customers; packs = sv.packs || []; ledger = sv.ledger || [];
+            customers = sv.customers; packs = sv.packs || []; groups = sv.groups || null; ledger = sv.ledger || [];
             renderResults(); renderHist();
             status('', 'showing saved data · updating…');
           } else status('', 'loading…');
@@ -174,9 +179,14 @@
         customers.length && silent ? null : fetch(CUSTOMERS_URL).then(r => r.json()),
         fetch(LEDGER_URL).then(r => r.json())
       ]);
-      if (c){ customers = toObjs(c); packs = toObjs(c.packages); }
+      if (c){
+        customers = toObjs(c); packs = toObjs(c.packages);
+        const hi = (c.packages && c.packages.headers || []).findIndex(h => String(h).trim().toLowerCase() === 'pack_id');
+        groups = c.packGroups && c.packGroups.length && hi >= 0
+          ? c.packGroups.map(g => ({label: g.label, ids: (g.rows || []).map(r => norm(r[hi]))})) : null;
+      }
       ledger = l.rows || [];
-      try{ localStorage.setItem(CACHE_NAME, JSON.stringify({customers, packs, ledger})); }catch(_){}
+      try{ localStorage.setItem(CACHE_NAME, JSON.stringify({customers, packs, groups, ledger})); }catch(_){}
       if (l.version !== '2'){
         status('error', 'ledger script is the OLD version: paste the new Code.gs and deploy a New version');
         $('saveBtn').disabled = true;
@@ -219,14 +229,38 @@
     $('histCard').style.display = 'block';
     $('cName').textContent = c.cust_name_te || c.cust_name;
     $('cMeta').textContent = [c.cust_id2, c.phone, c.area].filter(Boolean).join(' · ');
-    $('pack').innerHTML = packs.map(p => '<option value="'+esc(p.pack_id)+'">'+esc(p.pack_id+' · '+packLabel(p)+' · '+monthsOf(p)+' mo · '+money(totalOf(p).total))+'</option>').join('');
-    if (packOf(c.pack_id)) $('pack').value = packOf(c.pack_id).pack_id;
+    // Step 1: plan type (pre-selected from the customer's current package), Step 2: packages of that plan only
+    plan = groups ? groups.findIndex(g => g.ids.includes(norm(c.pack_id))) : -1;
+    $('planWrap').hidden = !groups;
+    if (groups) renderPlans();
+    fillPacks(c.pack_id);
     $('act').value = toIso(new Date());
     $('paidNow').checked = false;
     $('msg').className = 'msg';
     if (!c.cust_name_te) show('err', 'This customer has no Telugu name (cust_name_te) in the customers sheet. The English name will be saved.');
     syncExpiry(); renderHist();
   }
+  function renderPlans(){
+    $('plans').innerHTML = groups.map((g, i) => '<label class="plan"><input type="radio" name="plan" value="'+i+'"'+(i === plan ? ' checked' : '')+'><span>'+esc(g.label)+'</span></label>').join('');
+  }
+  function fillPacks(keepId){
+    const lab = $('packLab');
+    if (groups && plan < 0){            // nothing chosen yet: Step 2 stays hidden
+      $('packWrap').hidden = true; $('pack').innerHTML = '';
+      return;
+    }
+    $('packWrap').hidden = false;
+    const list = groups ? packs.filter(p => groups[plan].ids.includes(norm(p.pack_id))) : packs;
+    lab.textContent = groups ? 'Step 2 · Select a ' + groups[plan].label + ' package' : 'Package';
+    $('pack').innerHTML = (groups ? '<option value="">Choose a ' + esc(groups[plan].label) + ' package…</option>' : '') +
+      list.map(p => '<option value="'+esc(p.pack_id)+'">'+esc(p.pack_id+' · '+packLabel(p)+' · '+monthsOf(p)+' mo · '+money(totalOf(p).total))+'</option>').join('');
+    const keep = keepId && packOf(keepId) && list.includes(packOf(keepId)) ? packOf(keepId).pack_id : '';
+    $('pack').value = keep;
+  }
+  $('plans').addEventListener('change', e => {
+    if (e.target.name !== 'plan') return;
+    plan = Number(e.target.value); fillPacks(null); syncExpiry();
+  });
   function syncExpiry(){
     if (!$('act').value) return;
     $('exp').value = toIso(addMonths(fromIso($('act').value), monthsOf(packOf($('pack').value))));
