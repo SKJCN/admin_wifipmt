@@ -46,6 +46,8 @@
   .e-active{color:var(--green)} .e-soon{color:var(--amber);font-weight:600} .e-exp{color:var(--red);font-weight:600}
   .empty{color:var(--soft);font-size:13px;padding:6px 0}
   .tbl{overflow-x:auto}
+  .auto{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;background:#F0F7F5;border:1px solid var(--teal);border-radius:10px;font-weight:600;line-height:1.5}
+  .auto small{color:var(--teal);font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
   .plans{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:2px}
   .plan{display:flex;align-items:center;gap:10px;margin:0;padding:12px 14px;cursor:pointer;background:#fff;border:1.5px solid var(--line);border-radius:10px;font-size:16px;font-weight:600;color:var(--ink)}
   .plan input{width:20px;height:20px;padding:0;margin:0;flex:none;accent-color:var(--teal)}
@@ -76,6 +78,8 @@
       <button class="link" id="changeBtn" type="button">Change customer</button>
     </div>
     <div class="grid">
+      <div style="grid-column:1/-1" id="pkgAuto" hidden><label>Package (taken from the customer's details)</label>
+        <div class="auto"><div id="pkgAutoText"></div><button class="link" id="chgPack" type="button">Change package</button></div></div>
       <div style="grid-column:1/-1" id="planWrap" hidden><label>Step 1 · Select plan type</label><div class="plans" id="plans" role="radiogroup" aria-label="Plan type"></div></div>
       <div style="grid-column:1/-1" id="packWrap"><label for="pack" id="packLab">Package</label><select id="pack"></select></div>
       <div><label for="act">Activation date</label><input id="act" type="date"></div>
@@ -234,6 +238,15 @@
     $('planWrap').hidden = !groups;
     if (groups) renderPlans();
     fillPacks(c.pack_id);
+    // the customer already has a package: use it automatically, nothing to select
+    const auto = !!$('pack').value;
+    if (auto){
+      const p = packOf($('pack').value);
+      $('pkgAutoText').innerHTML = (groups ? '<small>' + esc(groups[plan].label) + '</small><br>' : '') +
+        esc(p.pack_id + ' · ' + packLabel(p) + ' · ' + monthsOf(p) + ' mo · ' + money(totalOf(p).total));
+    }
+    $('pkgAuto').hidden = !auto;
+    if (auto){ $('planWrap').hidden = true; $('packWrap').hidden = true; }
     $('act').value = toIso(new Date());
     $('paidNow').checked = false;
     $('msg').className = 'msg';
@@ -257,6 +270,12 @@
     const keep = keepId && packOf(keepId) && list.includes(packOf(keepId)) ? packOf(keepId).pack_id : '';
     $('pack').value = keep;
   }
+  $('chgPack').addEventListener('click', () => {      // only when the package must be changed
+    $('pkgAuto').hidden = true;
+    $('planWrap').hidden = !groups;
+    if (groups) renderPlans();
+    fillPacks($('pack').value);
+  });
   $('plans').addEventListener('change', e => {
     if (e.target.name !== 'plan') return;
     plan = Number(e.target.value); fillPacks(null); syncExpiry();
